@@ -112,6 +112,8 @@ mod valu_tests;
 mod waterfall_tests;
 #[cfg(all(test, windows))]
 mod wave64_tests;
+#[cfg(test)]
+mod wide_refused_tests;
 mod wave;
 
 use crate::dxbc::{Container, FourCC};
@@ -293,10 +295,6 @@ pub fn group_sync() -> u8 {
     })
 }
 
-/// Whether the programs of the title profile's `wave_wide_refused` role take the wave-wide form on a
-/// 32-lane host
-/// (`VICTORY_WAVE_WIDE_REFUSED=0`: they are refused, as before, and their dispatches dropped). Part
-/// of the translation: the shader cache keys on it.
 /// Whether a program the profile names for per-wave meets (`meet_lowering`) is translated with
 /// them (`VICTORY_MEET_LOWERING=1`; off by default: as before). Part of the translation: the
 /// shader cache keys on it.
@@ -311,9 +309,47 @@ pub fn meet_sites() -> [u32; 3] {
     lower::meet_sites()
 }
 
+/// Which console wave64 compute programs that no other form translates for a 32-lane host take
+/// the wave-wide form instead of being refused (their dispatches dropped every frame):
+/// `VICTORY_WAVE_WIDE_REFUSED`. Part of the translation: the shader cache keys on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WideRefused {
+    /// `0`: none, as before.
+    Off,
+    /// Unset (or any other value): the programs of the title profile's `wave_wide_refused` role.
+    Named,
+    /// `all`: those, and as a last resort every other program each form leaves refused. A
+    /// program another form translates keeps that form.
+    All,
+}
+
+impl WideRefused {
+    fn of(value: Option<&std::ffi::OsStr>) -> WideRefused {
+        match value.and_then(|v| v.to_str()).map(str::trim) {
+            Some("0") => WideRefused::Off,
+            Some(v) if v.eq_ignore_ascii_case("all") => WideRefused::All,
+            _ => WideRefused::Named,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's [`WideRefused`], for its thread only.
+    pub(crate) static TEST_WIDE_REFUSED: std::cell::Cell<Option<WideRefused>> = const { std::cell::Cell::new(None) };
+}
+
+fn wide_refused() -> WideRefused {
+    #[cfg(test)]
+    if let Some(mode) = TEST_WIDE_REFUSED.get() {
+        return mode;
+    }
+    static MODE: std::sync::OnceLock<WideRefused> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| WideRefused::of(std::env::var_os("VICTORY_WAVE_WIDE_REFUSED").as_deref()))
+}
+
 fn widened_from_refused() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_WIDE_REFUSED").is_none_or(|v| v != "0"))
+    wide_refused() != WideRefused::Off
 }
 
 /// Whether a host wave notes each page without a copy once (`VICTORY_FAULT_NOTES_WAVE`, on;
@@ -1078,6 +1114,29 @@ pub fn emit(
                 report("local waves (APPROXIMATE, any mask)", &local);
                 if done(&local) {
                     return local.map(|(shader, _)| shader);
+                }
+            }
+        }
+        // Last of all, with `VICTORY_WAVE_WIDE_REFUSED=all`: a program no form above translates
+        // for 32-lane waves takes the wave-wide branches ([`widen`]) from the same bases, as a
+        // program of the profile's `wave_wide_refused` role does, instead of being refused and
+        // its dispatches dropped every frame. Seen on NVIDIA: every program still refused there
+        // reads and writes LDS in one lane-branch region, which two host waves can only keep in
+        // order with the branch taken by the whole console wave and a group barrier in it.
+        if !(wide_on || driver_loop || half_meets) && wide_refused() == WideRefused::All {
+            let deep_on = std::env::var_os("VICTORY_WAVE_DEEP_SKIPS").is_none_or(|v| v != "0");
+            let deep = if deep_on { form("without skips, scalars followed", ir::without_skips(p, true)) } else { None };
+            let bases = [
+                deep.as_ref().map(|f| &f.0),
+                forms[1].1.as_ref().map(|f| &f.0),
+                forms[0].1.as_ref().map(|f| &f.0),
+                Some(p),
+            ];
+            if let Some(base) = bases.into_iter().flatten().next() {
+                let again = widen(c, native, base, why, false, true);
+                report("wave-wide branches (refused otherwise)", &again);
+                if done(&again) {
+                    return again.map(|(shader, _)| shader);
                 }
             }
         }

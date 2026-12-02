@@ -1022,6 +1022,54 @@ fn host_loop_retry_keeps_the_blocks_that_need_guest_wave_widening() {
     assert_eq!(widened.expect("guest wave-wide retry").1, Some(32));
 }
 
+/// `VICTORY_WAVE_WIDE_REFUSED=all` ([`super::wide_refused_tests`]): the program with LDS read and
+/// written in one lane-branch region, which every other form leaves refused, run on the host GPU
+/// in the wave-wide form and compared with the console, lane for lane.
+#[test]
+fn a_program_refused_otherwise_runs_as_the_console_runs_it_with_all() {
+    use super::wide_refused_tests::{emitted_with, lds_branch_console, lds_branch_program};
+    let shader = emitted_with(&lds_branch_program(), super::WideRefused::All).expect("the wave-wide form");
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        let mut copy = shader.dxil.clone();
+        v.validate(&mut copy).expect("DXIL validation failed");
+    }
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 hardware device; not run");
+        return;
+    };
+    let (root, pso) = match host.compute_pipeline(&shader) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("the hardware device does not take this program: {e}; not run");
+            return;
+        }
+    };
+    // nobody in the branch, lanes of both host waves, every lane, every lane with sums that wrap
+    for s0 in [0u32, 40, 64, 0xFFFF_FF00] {
+        let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+        for u in &shader.user_data {
+            if let (RootType::Constants, 0, 0) = (u.root, u.slot, u.dword) {
+                ud[u.index as usize] = s0;
+            }
+        }
+        let out = host
+            .dispatch(
+                &root,
+                &pso,
+                &Dispatch {
+                    roots: vec![(0, Root::Constants(ud))],
+                    views: &[View::RawUav(64)],
+                    samplers: &[],
+                    groups: [1, 1, 1],
+                },
+            )
+            .unwrap_or_else(|e| panic!("dispatch failed: {e}"));
+        assert_eq!(&out[0][..64], &lds_branch_console(s0)[..], "s0 = {s0:#x}");
+    }
+    eprintln!("ran on the hardware device: LDS in a lane branch, wave-wide, as the console runs it");
+}
+
 /// Two console waves in a group of 128 threads, each run as two host waves
 /// of 32. The two waves go round 4 and 8 times and need to meet per console
 /// wave: a group barrier would wait for the threads of the wave that left.
