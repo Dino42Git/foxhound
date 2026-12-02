@@ -1123,7 +1123,11 @@ pub fn emit(
         // its dispatches dropped every frame. Seen on NVIDIA: every program still refused there
         // reads and writes LDS in one lane-branch region, which two host waves can only keep in
         // order with the branch taken by the whole console wave and a group barrier in it.
-        if !(wide_on || driver_loop || half_meets) && wide_refused() == WideRefused::All {
+        // (`VICTORY_WAVE_WIDE=0`, which turns the wave-wide form off, wins.)
+        if !(wide_on || driver_loop || half_meets)
+            && wide_refused() == WideRefused::All
+            && wide_option.as_ref().is_none_or(|v| v != "0")
+        {
             let deep_on = std::env::var_os("VICTORY_WAVE_DEEP_SKIPS").is_none_or(|v| v != "0");
             let deep = if deep_on { form("without skips, scalars followed", ir::without_skips(p, true)) } else { None };
             let bases = [
