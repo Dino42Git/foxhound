@@ -144,6 +144,26 @@ pub(super) fn emitted_with(
     native: &NativeProgram,
     mode: WideRefused,
 ) -> Result<HostShader, ShaderError> {
+    // (switches read from the environment that change this translation: with one set, the test
+    // would check another form than its own, as `VICTORY_WAVE_WIDE=1` left in a shell does)
+    let set: Vec<String> = std::env::vars()
+        .map(|(k, _)| k)
+        .filter(|k| {
+            [
+                "VICTORY_WAVE_",
+                "VICTORY_GROUP_SYNC",
+                "VICTORY_LDS_",
+                "VICTORY_MEET_",
+                "VICTORY_LOOPS_",
+            ]
+            .iter()
+            .any(|p| k.starts_with(p))
+        })
+        .collect();
+    assert!(
+        set.is_empty(),
+        "unset {set:?} (they change the translation this test checks)"
+    );
     let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
     let st = structure::structure(&p).expect("structure");
     let res =
