@@ -204,3 +204,30 @@ fn a_program_that_translates_keeps_its_form_with_all() {
     let all = emitted_with(&native, WideRefused::All).expect("translates with all");
     assert_eq!(named.dxil, all.dxil, "the same translation");
 }
+
+/// A loop of one block whose closing branch each host wave takes for itself: with
+/// [`lower::with_loop_regions`] (the `all` path) its block is in that branch's own lane region,
+/// so the branch is one to take wave-wide around LDS there, and both host waves go round as
+/// often as the console wave and meet in step. Before, the block counted as run by every lane
+/// and its LDS accesses got barriers each host wave reached a different number of times (on an
+/// RTX the first host wave then read 0 for a lane of the other).
+#[test]
+fn a_loop_each_host_wave_takes_for_itself_is_widened_with_loop_regions() {
+    let native = lds_branch_program();
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let st = structure::structure(&p).expect("structure");
+    let host = lower::loop_branches(&p, &st);
+    assert_eq!(host.len(), 1, "the loop's closing branch");
+    let latch = *host.iter().next().expect("latch");
+    let st = structure::structure_wide_host(&p, &std::collections::HashSet::new(), &host)
+        .expect("structure");
+    assert_eq!(
+        lower::branches_around(&st, &[latch]),
+        Some(vec![]),
+        "as before"
+    );
+    assert_eq!(
+        lower::with_loop_regions(|| lower::branches_around(&st, &[latch])),
+        Some(vec![latch])
+    );
+}

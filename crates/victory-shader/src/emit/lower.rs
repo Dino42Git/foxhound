@@ -625,11 +625,12 @@ fn lane_regions(st: &Structured) -> Option<Vec<(usize, Vec<bool>)>> {
 }
 
 /// [`lane_regions`]; with `group`, the wave-wide branches too ([`all_lane_blocks_of`]).
-/// With console waves meeting on their own ([`with_pair_meetings`]), a branch that closes a
-/// loop (the code leads back to it) is in its own region: a lane that left the loop does not
-/// run it again. (Not yet for the other programs: their translations stay as they were.)
+/// With console waves meeting on their own ([`with_pair_meetings`]), or [`with_loop_regions`],
+/// a branch that closes a loop (the code leads back to it) is in its own region: a lane that
+/// left the loop does not run it again. (Not yet for the other programs: their translations
+/// stay as they were.)
 fn lane_regions_of(st: &Structured, group: bool) -> Option<Vec<(usize, Vec<bool>)>> {
-    let loops = PAIR_MEETINGS.get();
+    let loops = PAIR_MEETINGS.get() || LOOP_REGIONS.get();
     let n = st.exits.len();
     let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (b, e) in st.exits.iter().enumerate() {
@@ -1483,6 +1484,28 @@ thread_local! {
     static PAIR_MEETINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_half_meets`].
     static HALF_MEETS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// See [`with_loop_regions`].
+    static LOOP_REGIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with a branch that closes a loop in its own lane region ([`lane_regions_of`]), as
+/// with console waves meeting on their own ([`with_pair_meetings`]): a lane that left the loop
+/// does not run it again, so the loop's blocks are not ones every lane runs. Without it, a loop
+/// of one block whose closing branch each host wave takes for itself
+/// ([`crate::structure::structure_wide_host`]) counts as run by every lane: its LDS accesses get
+/// a group barrier each, the host wave that makes fewer rounds meets the other's barriers inside
+/// the loop with its own behind it, and reads there what the other has not written yet. Seen on
+/// NVIDIA (RTX 5080 Laptop) with a lane read of the other host wave behind such a loop: the
+/// first host wave read 0. With it the loop's LDS accesses need meetings the region cannot
+/// hold, and the wave-wide form ([`super::widen`]) takes the loop's branch wave-wide: both host
+/// waves go round it as often as the console wave does, and meet in step.
+/// (For the programs every other form leaves refused only, `VICTORY_WAVE_WIDE_REFUSED=all`:
+/// the others' translations stay as they were.)
+pub(super) fn with_loop_regions<R>(f: impl FnOnce() -> R) -> R {
+    let was = LOOP_REGIONS.replace(true);
+    let r = f();
+    LOOP_REGIONS.set(was);
+    r
 }
 
 /// Runs `f` with a group of two console waves (128 threads, on a host of 32-lane waves) ordering

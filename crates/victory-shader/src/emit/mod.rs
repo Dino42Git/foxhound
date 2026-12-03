@@ -1137,7 +1137,9 @@ pub fn emit(
                 Some(p),
             ];
             if let Some(base) = bases.into_iter().flatten().next() {
-                let again = widen(c, native, base, why, false, true);
+                // (a loop each host wave would go round on its own is its own lane region:
+                // its branch is taken wave-wide too where LDS in it needs the waves in step)
+                let again = lower::with_loop_regions(|| widen(c, native, base, why, false, true));
                 report("wave-wide branches (refused otherwise)", &again);
                 if done(&again) {
                     return again.map(|(shader, _)| shader);
