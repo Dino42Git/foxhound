@@ -114,6 +114,8 @@ mod waterfall_tests;
 mod wave64_tests;
 #[cfg(test)]
 mod wide_refused_tests;
+#[cfg(all(test, windows))]
+mod wide_probe_tests;
 mod wave;
 
 use crate::dxbc::{Container, FourCC};
