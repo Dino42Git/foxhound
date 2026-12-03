@@ -20,7 +20,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 /// ([`ir::without_skips`]) and no other form keeps the LDS accesses in code every lane runs.
 /// Last, each lane adds that scalar and lane 63's sum and stores its own at dword t.
 pub(super) fn lds_branch_program() -> NativeProgram {
-    let words = [
+    one_wave_program(&[
         0xBE85_0380, // s_mov_b32 s5, 0
         0x3D << 26 | 0x02 << 18 | 8 << 6 | 2,
         125 << 25,   // s_load_dwordx4 s[8:11], s[4:5], 0
@@ -61,7 +61,13 @@ pub(super) fn lds_branch_program() -> NativeProgram {
         0xE070_1000,
         0x8002_0201, // buffer_store_dword v2, v1, s[8:11], 0 offen
         0xBF81_0000, // s_endpgm
-    ];
+    ])
+}
+
+/// `words` as a console wave64 compute program of one wave (64 threads, the thread index in
+/// v0), 4 root constants in s0..s3, a raw UAV's table in s4 (its descriptor loaded into
+/// s[8:11] by the program), 512 bytes of LDS.
+pub(super) fn one_wave_program(words: &[u32]) -> NativeProgram {
     NativeProgram {
         stage: HwStage::Cs,
         wave64: true,
@@ -98,7 +104,7 @@ pub(super) fn lds_branch_program() -> NativeProgram {
             rsrc2: 5 << 1 | 1 << 15, // 5 user SGPRs (s0..s4), 512 bytes of LDS
             threads: [64, 1, 1],
         }),
-        code: words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect(),
+        code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
     }
 }
 
