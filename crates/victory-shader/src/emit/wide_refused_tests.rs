@@ -158,6 +158,8 @@ pub(super) fn emitted_with(
             ]
             .iter()
             .any(|p| k.starts_with(p))
+                // (it only tells why)
+                && k != "VICTORY_WAVE_WHY"
         })
         .collect();
     assert!(
